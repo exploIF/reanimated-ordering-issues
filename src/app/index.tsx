@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
 import { Button, StyleSheet, Text, View } from 'react-native';
 import {
-  makeMutable,
   useDerivedValue,
   useAnimatedReaction,
+  useSharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -25,14 +25,7 @@ export default function Index() {
   const [expected, setExpected] = useState(0);
   const [actual, setActual] = useState(-1);
 
-  const [state] = useState(() =>
-    makeMutable({ rawValue: 0, computedValue: -1 })
-  );
-
-  // useDerivedValue registered FIRST → first in sortedMappers.
-  const computedDerived = useDerivedValue(
-    () => state.value.computedValue
-  );
+  const state = useSharedValue({ rawValue: 0, computedValue: -1 });
 
   // useAnimatedReaction registered SECOND → second in sortedMappers.
   // When rawValue changes, updates computedValue via modify().
@@ -47,6 +40,11 @@ export default function Index() {
         return s;
       });
     }
+  );
+
+  // useDerivedValue registered FIRST → first in sortedMappers.
+  const computedDerived = useDerivedValue(
+    () => state.value.computedValue
   );
 
   useAnimatedReaction(
