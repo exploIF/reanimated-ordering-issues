@@ -27,6 +27,11 @@ export default function Index() {
 
   const state = useSharedValue({ rawValue: 0, computedValue: -1 });
 
+  // useDerivedValue registered FIRST → first in sortedMappers.
+  const computedDerived = useDerivedValue(
+    () => state.value.computedValue
+  );
+
   // useAnimatedReaction registered SECOND → second in sortedMappers.
   // When rawValue changes, updates computedValue via modify().
   useAnimatedReaction(
@@ -40,11 +45,6 @@ export default function Index() {
         return s;
       });
     }
-  );
-
-  // useDerivedValue registered FIRST → first in sortedMappers.
-  const computedDerived = useDerivedValue(
-    () => state.value.computedValue
   );
 
   useAnimatedReaction(
