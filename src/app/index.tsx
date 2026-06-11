@@ -1,63 +1,101 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRef, useState } from 'react';
+import { Button, StyleSheet, Text, View } from 'react-native';
+import {
+  makeMutable,
+  useDerivedValue,
+  useAnimatedReaction,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+/**
+ * Repro for react-native-reanimated 4.4 regression:
+ * useDerivedValue does not re-evaluate after a shared object is updated
+ * via modify() inside a useAnimatedReaction.
+ *
+ * Affected: 4.4.0, 4.4.1 (regression between nightly 20260401 and 20260516)
+ *
+ * Steps:
+ * 1. Run on device/simulator with 4.4.x
+ * 2. Tap "Trigger" repeatedly
+ * 3. Actual:   derived value lags one press behind expected on every press
+ * 4. Expected: derived value matches expected on every press
+ */
+export default function Index() {
+  const pressCount = useRef(0);
+  const [expected, setExpected] = useState(0);
+  const [actual, setActual] = useState(-1);
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
-  return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
+  const [state] = useState(() =>
+    makeMutable({ rawValue: 0, computedValue: -1 })
   );
-}
 
-export default function HomeScreen() {
+  // useDerivedValue registered FIRST → first in sortedMappers.
+  const computedDerived = useDerivedValue(
+    () => state.value.computedValue
+  );
+
+  // useAnimatedReaction registered SECOND → second in sortedMappers.
+  // When rawValue changes, updates computedValue via modify().
+  useAnimatedReaction(
+    () => state.value.rawValue,
+    (current, previous) => {
+      if (current === previous) return;
+
+      state.modify(s => {
+        'worklet';
+        s.computedValue = current * 10;
+        return s;
+      });
+    }
+  );
+
+  useAnimatedReaction(
+    () => computedDerived.value,
+    value => {
+      scheduleOnRN(setActual, value);
+    }
+  );
+
+  const trigger = () => {
+    pressCount.current += 1;
+    const next = pressCount.current;
+    setExpected(next * 10);
+
+    state.modify(s => {
+      'worklet';
+      s.rawValue = next;
+      return s;
+    });
+  };
+
+  const started = pressCount.current > 0;
+  const isInSync = actual === expected;
+
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
+    <View style={styles.container}>
+      <Text style={styles.title}>useDerivedValue + modify() repro</Text>
 
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
+      <View style={styles.row}>
+        <Text style={styles.label}>Expected (rawValue × 10):</Text>
+        <Text style={styles.value}>{expected}</Text>
+      </View>
+      <View style={styles.row}>
+        <Text style={styles.label}>Actual (useDerivedValue):</Text>
+        <Text style={[styles.value, started && (isInSync ? styles.ok : styles.bug)]}>
+          {actual}
+        </Text>
+      </View>
 
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
+      <Text style={[styles.verdict, started && (isInSync ? styles.ok : styles.bug)]}>
+        {!started
+          ? 'Press Trigger to start'
+          : isInSync
+            ? '✅ in sync'
+            : `❌ derived value lags — got ${actual}, expected ${expected}`}
+      </Text>
 
-        {Platform.OS === 'web' && <WebBadge />}
-      </SafeAreaView>
-    </ThemedView>
+      <Button title="Trigger" onPress={trigger} />
+    </View>
   );
 }
 
@@ -65,34 +103,38 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     justifyContent: 'center',
-    flexDirection: 'row',
-  },
-  safeArea: {
-    flex: 1,
-    paddingHorizontal: Spacing.four,
     alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
-  },
-  heroSection: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+    gap: 16,
+    padding: 24,
   },
   title: {
-    textAlign: 'center',
+    fontSize: 15,
+    fontWeight: '600',
+    marginBottom: 8,
+    textAlign: 'center'
   },
-  code: {
-    textTransform: 'uppercase',
+  row: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center'
   },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
+  label: {
+    fontSize: 14,
+    color: '#666'
+  },
+  value: {
+    fontSize: 16,
+    fontWeight: '700'
+  },
+  verdict: {
+    fontSize: 15,
+    fontWeight: '600',
+    marginTop: 8
+  },
+  ok: {
+    color: 'green'
+  },
+  bug: {
+    color: 'red'
   },
 });
